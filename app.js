@@ -313,7 +313,7 @@
 
   function render() {
     if (!unlocked || !S) return;
-    const r = { home: renderHome, patient: renderPatient, search: renderSearch, settings: renderSettings, glossary: renderGlossary, converter: renderConverter, present: renderPresent, calcs: renderCalcs, advice: renderAdviceLib, round: renderRound, logbook: renderLogbook }[view.name];
+    const r = { home: renderHome, patient: renderPatient, search: renderSearch, settings: renderSettings, glossary: renderGlossary, converter: renderConverter, present: renderPresent, calcs: renderCalcs, tests: renderTestsLib, advice: renderAdviceLib, round: renderRound, logbook: renderLogbook }[view.name];
     (r || renderHome)();
   }
   function refreshPatient() { const y = window.scrollY; render(); window.scrollTo(0, y); }
@@ -703,6 +703,7 @@
     ['Round sheet (whole list)', () => go('round')],
     ['Logbook', () => go('logbook')],
     ['Calculators', () => go('calcs')],
+    ['Lab tests & workups', () => go('tests')],
     ['Patient education (EN / عربي)', () => go('advice')],
     ['Unit converter', () => go('converter')],
     ['Abbreviations', () => go('glossary')],
@@ -1125,7 +1126,7 @@
     const extra = [];
     const probs = p.problems;
     return `
-      <div class="section-title">Main diagnosis</div>
+      <div class="section-title">Main diagnosis <button class="btn ghost sm right" data-act="workup">🔬 Workup</button></div>
       <button class="pickbtn card" style="margin:0" data-act="pickMainDx">${p.mainDx ? `<span class="grow"><span class="bold" data-abbr="${esc(p.mainDx)}">${esc(p.mainDx)}</span>${dxMeaning(p.mainDx) ? `<br><span class="muted small">${esc(dxMeaning(p.mainDx))}</span>` : ''}</span>${icdOf(p.mainDx) ? `<span class="icd">${esc(icdOf(p.mainDx))}</span>` : ''}` : '<span class="ph">Choose from list…</span>'}</button>
       <div class="section-title">Other problems <button class="btn ghost sm right" data-act="addProblems">+ Add</button></div>
       <div class="card">${probs.length ? probs.map(x => `<div class="item">
@@ -1335,7 +1336,8 @@
     const p = getP(view.id), k = el.dataset.k, pts = trendPoints(p, k);
     openSheet({ title: `${k} trend`, ctx: { pid: p.id, k },
       body: `${labHead(p, k)}<div class="mt">${trendSVG(p, k) || '<div class="empty">No numeric results.</div>'}</div><div class="small muted">${esc(trendSummary(p, k))}</div>
-        ${pts.length ? `<div class="card mt" style="padding:4px 8px">${pts.slice().reverse().map(x => `<div class="item tap" data-act="labValue" data-k="${esc(k)}" data-lid="${x.id}"><span class="grow">${fmtD(x.d)}</span><b class="${x.cls ? 'v-' + x.cls : ''}">${esc(fmtNum(x.v))}</b><span class="muted">›</span></div>`).join('')}</div>` : ''}` });
+        ${pts.length ? `<div class="card mt" style="padding:4px 8px">${pts.slice().reverse().map(x => `<div class="item tap" data-act="labValue" data-k="${esc(k)}" data-lid="${x.id}"><span class="grow">${fmtD(x.d)}</span><b class="${x.cls ? 'v-' + x.cls : ''}">${esc(fmtNum(x.v))}</b><span class="muted">›</span></div>`).join('')}</div>` : ''}
+        ${TEST_BY_LAB[k] ? `<button class="btn sec block mt" data-act="openTest" data-id="${TEST_BY_LAB[k]}">About this test — ranges, meaning, accuracy</button>` : ''}` });
   };
   ACT.labValue = el => {
     const p = getP(view.id), k = el.dataset.k, e = p.labs.find(x => x.id === el.dataset.lid);
@@ -2392,11 +2394,11 @@
   // Tools: two tabs — Calculators and Patient education (advice sheets in English and Arabic)
   // Tools opens on Calculators; "Choose patient education…" in the Plan tab opens it on Patient education.
   ACT.tools = (el, start) => {
-    const p = getP(view.id), tab = start === 'info' ? 'info' : 'calc';
+    const p = getP(view.id), tab = start === 'info' || start === 'tests' ? start : 'calc';
     ui.toolsTab = tab;
     openSheet({
       title: `Tools · ${p.specialty}`, ctx: { pid: p.id, advPid: p.id }, cls: 'picker',
-      body: `${segHTML('toolstab', [['calc', 'Calculators'], ['info', 'Patient education']], tab)}<div id="tools-list" class="mt"></div>`,
+      body: `${segHTML('toolstab', [['calc', 'Calculators'], ['tests', 'Tests'], ['info', 'Patient education']], tab)}<div id="tools-list" class="mt"></div>`,
       onMount: w => drawTools(w)
     });
   };
@@ -2405,6 +2407,10 @@
   SEG_HOOK.toolstab = v => { ui.toolsTab = v; drawTools(); };
   function drawTools(w) {
     const s = topSheet(), p = getP(s.ctx.pid), el = $('#tools-list', w || s.el);
+    if (ui.toolsTab === 'tests') {
+      el.innerHTML = `${testSearch()}<div class="hint mt">Workups list the tests to order for a diagnosis, with this patient’s latest results. Test cards give reference ranges, how to read results and published accuracy.</div><div id="tests-box" class="mt">${testsListHTML(p, testQ)}</div>`;
+      return;
+    }
     if (ui.toolsTab === 'info') {
       const mine = advFor(p.specialty), others = ADVICE.filter(a => !mine.includes(a)).sort((x, y) => alpha(x.en.t, y.en.t));
       const row = a => `<div class="popt" data-act="openAdv" data-id="${a.id}"><div class="grow"><div class="a">${esc(a.en.t)}${p.advice.some(x => x.id === a.id) ? ' <span class="given">✓ given</span>' : ''}</div><div class="f" dir="rtl">${esc(a.ar.t)}</div></div><span class="muted">›</span></div>`;
@@ -2507,6 +2513,228 @@
       return l.length ? `<div class="pgroup">${esc(cat)}</div><div class="card" style="padding:4px 4px">${calcListHTML(l)}</div>` : '';
     }).join('') || '<div class="empty">No match.</div>';
   }
+
+  // ===================== Lab tests & workups =====================
+  // Content lives in tests.js (TESTS, WORKUPS, PATTERNS, SRC, TEST_AUTO). Reference ranges come from LABS.
+  const TESTMAP = Object.fromEntries(TESTS.map(t => [t.id, t]));
+  const WKMAP = Object.fromEntries(WORKUPS.map(w => [w.id, w]));
+  const TEST_BY_LAB = {};
+  TESTS.forEach(t => t.labs.forEach(k => { if (!TEST_BY_LAB[k]) TEST_BY_LAB[k] = t.id; }));
+  const TEST_CAT_NAME = Object.fromEntries(TEST_CATS);
+  const PLAN_NAME = { fena: 'Urine Na + urine creatinine (FENa)', feurea: 'Urine urea + urine creatinine (FEUrea)', ukcr: 'Urine K + urine creatinine', saag: 'Ascitic + serum albumin (SAAG)', ascpmn: 'Ascitic fluid cell count', egfr: 'Creatinine (eGFR)', ag: 'Electrolytes (anion gap)', abg: 'Blood gas', ua: 'Urinalysis' };
+  ui.pretest = 25;
+  function latestLab(p, k) {
+    for (const e of labsSorted(p)) {
+      const v = CALC_GROUP[k] ? computed(p, e)[k] : e.values[k];
+      if (v != null && v !== '') return { v, d: e.date, cls: classify(k, v, p.sex) };
+    }
+    return null;
+  }
+  const numGetter = p => k => { const x = latestLab(p, k); return x && typeof x.v === 'number' ? x : null; };
+  const autoCtx = p => ({ age: num(p.age), sex: p.sex });
+  function workupsFor(p) {
+    const out = [], seen = new Set();
+    [p.mainDx, ...p.problems.filter(x => x.active).map(x => x.text)].filter(Boolean).forEach(dx => {
+      WORKUPS.forEach(w => { if (!seen.has(w.id) && w.match.test(dx)) { seen.add(w.id); out.push({ w, dx }); } });
+    });
+    return out;
+  }
+  const sheetPid = () => { const s = topSheet(); return (s && s.ctx && s.ctx.pid) || (view.name === 'patient' ? view.id : null); };
+  const mid = x => Array.isArray(x) ? (x[0] + x[1]) / 2 : x;
+  const pctTxt = x => Array.isArray(x) ? `${x[0]}–${x[1]}%` : `${x}%`;
+  const lrTxt = v => !isFinite(v) ? '∞' : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+  function accLR(a) {
+    const s = a.sens != null ? mid(a.sens) / 100 : null, sp = a.spec != null ? mid(a.spec) / 100 : null;
+    return { lrp: a.lrp != null ? a.lrp : (s != null && sp != null ? s / Math.max(1 - sp, 1e-6) : null), lrn: a.lrn != null ? a.lrn : (s != null && sp != null ? (1 - s) / sp : null) };
+  }
+  const postProb = (pre, lr) => { const o = pre / (1 - pre) * lr; return o / (1 + o); };
+  const probTxt = x => { const v = x * 100; return v >= 99.5 ? '> 99%' : v < 1 ? '< 1%' : Math.round(v) + '%'; };
+  function refText(t, p) {
+    if (t.ref) return esc(t.ref);
+    const parts = t.labs.map(k => {
+      const l = LABMAP[k];
+      if (!l || l.sel) return '';
+      if (l.loM != null || l.loF != null) {
+        const m = refRange(l, 'M'), f = refRange(l, 'F'), rng = r => `${r.lo}–${r.hi}`;
+        return `${esc(k)}: ${p && p.sex === 'F' ? 'women ' + rng(f) : p && p.sex === 'M' ? 'men ' + rng(m) : `men ${rng(m)}, women ${rng(f)}`} ${esc(l.u || '')}`;
+      }
+      const { lo, hi } = refRange(l, p ? p.sex : '');
+      if (lo == null && hi == null) return '';
+      return `${esc(k)}: ${lo != null && hi != null ? `${lo}–${hi}` : hi != null ? `< ${hi}` : `> ${lo}`} ${esc(l.u || '')}`;
+    }).filter(Boolean);
+    return parts.join('<br>') || 'See your lab’s report';
+  }
+  function valChip(p, k) {
+    const x = latestLab(p, k);
+    if (!x) return '';
+    const arr = x.cls === 'hi' ? '↑' : x.cls === 'lo' ? '↓' : x.cls === 'crit' ? '!!' : '';
+    return `<span class="wk-val ${x.cls ? 'v-' + x.cls : ''}">${esc(k)} ${esc(fmtNum(x.v))}${arr} <span class="muted">${fmtDM(x.d)}</span></span>`;
+  }
+  function autoHTML(keys, p) {
+    if (!p || !keys) return '';
+    const g = numGetter(p), P = autoCtx(p);
+    const rows = [].concat(keys).map(k => { try { return TEST_AUTO[k](g, P); } catch (e) { return null; } }).filter(Boolean);
+    return rows.map(r => `<div class="auto-box"><div><span class="muted small">${esc(r.name)}</span> <b>${esc(r.val)}</b></div><div class="small">${esc(r.txt)}</div>${r.warn ? `<div class="tiny muted">${esc(r.warn)}</div>` : ''}</div>`).join('');
+  }
+  function patHTML(id) {
+    const P = PATTERNS[id];
+    if (!P) return '';
+    return `<div class="pat"><div class="bold small">${esc(P.n)}</div><div class="tscroll"><table class="ptab"><thead><tr>${P.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${P.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${P.note ? `<div class="tiny muted">${esc(P.note)}</div>` : ''}</div>`;
+  }
+  const srcHTML = keys => {
+    const u = [...new Set(keys)].filter(k => SRC[k]);
+    return u.length ? `<details class="srcs"><summary>Sources (${u.length})</summary><ol>${u.map(k => `<li>${esc(SRC[k])}</li>`).join('')}</ol></details>` : '';
+  };
+  const calcChips = ids => {
+    const cs = (ids || []).map(id => CALCS.find(c => c.id === id)).filter(Boolean);
+    return cs.length ? `<div class="chips mt">${cs.map(c => `<button class="chip" data-act="wkCalc" data-id="${c.id}">🧮 ${esc(c.name)}</button>`).join('')}</div>` : '';
+  };
+  // ----- Test card -----
+  function faganHTML(t, p) {
+    const pre = ui.pretest / 100;
+    const rows = (t.acc || []).filter(a => a.sens != null && a.spec != null || a.lrp != null);
+    let h = rows.map(a => { const { lrp, lrn } = accLR(a); return `<div class="fg-row"><span class="grow small">${esc(a.dx)}${a.cut ? ` <span class="muted">(${esc(a.cut)})</span>` : ''}</span><span class="fg-out"><span class="hi-text">+ ${probTxt(postProb(pre, lrp))}</span> · <span class="lo-text">− ${probTxt(postProb(pre, lrn))}</span></span></div>`; }).join('');
+    if (t.lrs) {
+      const x = p ? latestLab(p, t.labs[0]) : null;
+      const band = x && typeof x.v === 'number' ? t.lrs.rows.find(r => (r[0] == null || x.v >= r[0]) && (r[1] == null || x.v < r[1])) : null;
+      if (band) h += `<div class="fg-row"><span class="grow small">This patient’s ${esc(t.labs[0])} ${esc(fmtNum(x.v))} (band ${esc(band[2])}, LR ${band[3]})</span><span class="fg-out"><b>${probTxt(postProb(pre, band[3]))}</b></span></div>`;
+    }
+    return h;
+  }
+  function accHTML(t, p) {
+    if (!t.acc && !t.lrs) return '';
+    let h = '';
+    if (t.acc) {
+      h += `<div class="tscroll"><table class="ptab acc"><thead><tr><th>Target (cut-off)</th><th>Sens</th><th>Spec</th><th>LR+</th><th>LR−</th></tr></thead><tbody>${t.acc.map(a => {
+        const { lrp, lrn } = accLR(a);
+        return `<tr><td>${esc(a.dx)}${a.cut ? `<div class="tiny muted">${esc(a.cut)}</div>` : ''}${a.note ? `<div class="tiny">${esc(a.note)}</div>` : ''}<div class="tiny muted">${esc(srcShort(a.src))}</div></td><td>${a.sens != null ? pctTxt(a.sens) : '—'}</td><td>${a.spec != null ? pctTxt(a.spec) : '—'}</td><td>${lrp != null ? lrTxt(lrp) : '—'}</td><td>${lrn != null ? lrTxt(lrn) : '—'}</td></tr>`;
+      }).join('')}</tbody></table></div>`;
+    }
+    if (t.lrs) {
+      const x = p ? latestLab(p, t.labs[0]) : null, v = x && typeof x.v === 'number' ? x.v : null;
+      h += `<div class="bold small mt">${esc(t.lrs.title)}</div><div class="tscroll"><table class="ptab"><thead><tr><th>Level</th><th>LR</th></tr></thead><tbody>${t.lrs.rows.map(r => `<tr class="${v != null && (r[0] == null || v >= r[0]) && (r[1] == null || v < r[1]) ? 'lr-on' : ''}"><td>${esc(r[2])}</td><td>${r[3]}</td></tr>`).join('')}</tbody></table></div><div class="tiny muted">${esc(srcShort(t.lrs.src))}</div>`;
+    }
+    const fg = faganHTML(t, p);
+    if (fg) h += `<div class="fagan mt"><div class="small bold">What does a result do to the probability?</div><div class="hint">Your pre-test estimate:</div>${segHTML('pretest', [['10', '10%'], ['25', '25%'], ['50', '50%'], ['75', '75%']], String(ui.pretest), 'sm')}<div id="fagan">${fg}</div><div class="tiny muted">Post-test probability if the result is positive (+) or negative (−), from the likelihood ratios. Ranges use their midpoint.</div></div>`;
+    return h;
+  }
+  // "Kidney Int 2020;97:42–61" style short label: first author + journal/year part.
+  function srcShort(k) {
+    const s = SRC[k] || '';
+    const au = s.split(/ et al\.| [A-Z]{1,3}[,.]/)[0].replace(/ [A-Z]{1,3}$/, '');
+    const yr = (s.match(/(19|20)\d\d/) || [''])[0];
+    return au && yr && au.length < 40 ? `${au} ${yr}` : s.slice(0, 60);
+  }
+  SEG_HOOK.pretest = v => { ui.pretest = Number(v); const s = topSheet(); const t = s && TESTMAP[s.ctx.test]; if (t) { const f = $('#fagan', s.el); if (f) f.innerHTML = faganHTML(t, getP(s.ctx.pid || '')); } };
+  function openTest(id, pid) {
+    const t = TESTMAP[id], p = pid ? getP(pid) : null;
+    if (!t) return;
+    const vals = p ? t.labs.map(k => valChip(p, k)).filter(Boolean) : [];
+    const upL = t.qual ? 'Positive / abnormal' : 'High', dnL = t.qual ? 'Negative / normal' : 'Low';
+    openSheet({
+      title: t.n, ctx: { pid: p ? p.id : null, test: t.id }, cls: 'testcard',
+      body: `<div class="tiny muted up">${esc(TEST_CAT_NAME[t.cat] || '')}</div>${t.what ? `<div class="mt-s">${esc(t.what)}</div>` : ''}
+        <div class="refbox mt"><div class="tiny muted">Reference — standard adult range; your lab’s report comes first</div><div>${refText(t, p)}</div></div>
+        ${p ? `<div class="mt"><div class="tiny muted">${esc(pName(p))} — latest</div>${vals.length ? `<div class="chips">${t.labs.filter(k => latestLab(p, k)).map(k => `<button class="chip plain" data-act="labTrend" data-k="${esc(k)}">${valChip(p, k)}</button>`).join('')}</div>` : '<div class="small muted">No result recorded.</div>'}</div>` : ''}
+        ${autoHTML(t.auto, p)}
+        ${t.up ? `<div class="tsec"><div class="tsec-h hi-text">${upL}</div><div>${esc(t.up)}</div></div>` : ''}
+        ${t.down ? `<div class="tsec"><div class="tsec-h lo-text">${dnL}</div><div>${esc(t.down)}</div></div>` : ''}
+        ${t.pit && t.pit.length ? `<div class="tsec"><div class="tsec-h">Pitfalls</div><ul class="tlist">${t.pit.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+        ${t.acc || t.lrs ? `<div class="tsec"><div class="tsec-h">Accuracy</div>${accHTML(t, p)}</div>` : ''}
+        ${t.pat ? patHTML(t.pat) : ''}
+        ${calcChips(t.calcs)}
+        ${srcHTML([...(t.src || []), ...(t.acc || []).map(a => a.src), ...(t.lrs ? [t.lrs.src] : [])])}
+        <div class="tiny muted mt">A teaching aid — interpret with the patient and local protocols.</div>`,
+      foot: p ? `<button class="btn sec" data-act="testPlan">Add to plan</button>` : ''
+    });
+  }
+  ACT.openTest = el => openTest(el.dataset.id, sheetPid());
+  ACT.testPlan = () => {
+    const s = topSheet(), p = getP(s.ctx.pid), t = TESTMAP[s.ctx.test];
+    if (!p || !t) return;
+    const txt = `Send: ${PLAN_NAME[t.id] || t.n}`;
+    if (p.plan.some(x => !x.done && x.text === txt)) { toast('Already in the plan'); return; }
+    p.plan.push({ id: uid(), text: txt, done: false, created: today() });
+    touch(p); save(); refreshPatient(); toast('Added to the plan');
+  };
+  ACT.wkCalc = el => { const c = CALCS.find(x => x.id === el.dataset.id); if (c) openCalc(c, getP(sheetPid() || '')); };
+  // ----- Workup sheet -----
+  const WK_GROUPS = [['first', 'First-line'], ['ifi', 'If indicated'], ['second', 'Second-line / specialist']];
+  const wkItemName = it => it.t ? TESTMAP[it.t].n : it.n;
+  function openWorkup(id, pid) {
+    const w = WKMAP[id], p = pid ? getP(pid) : null;
+    if (!w) return;
+    const row = (it, key) => {
+      const t = it.t ? TESTMAP[it.t] : null;
+      const vals = p && t ? t.labs.slice(0, 2).map(k => valChip(p, k)).filter(Boolean).join(' ') : '';
+      return `<div class="item wk-item">${p ? `<button class="chk" data-act="wkTick" data-i="${key}" aria-label="Choose"></button>` : ''}
+        <div class="grow ${t ? 'tap' : ''}" ${t ? `data-act="openTest" data-id="${t.id}"` : p ? `data-act="wkTick" data-i="${key}"` : ''}><span class="bold">${esc(wkItemName(it))}</span>${it.req ? ' <span class="tiny muted">request</span>' : ''}${it.w ? `<div class="small muted">${esc(it.w)}</div>` : ''}${vals ? `<div class="mt-s">${vals}</div>` : ''}</div>${t ? '<span class="muted">›</span>' : ''}</div>`;
+    };
+    openSheet({
+      full: true, title: w.n, ctx: { pid: p ? p.id : null, wk: w.id, ticks: new Set() }, cls: 'workup',
+      body: `${p ? `<div class="hint mb">For <b>${esc(pName(p))}</b> — latest results are shown. Tick tests to add them to the plan; tap a test to read about it.</div>` : '<div class="hint mb">Open this from a patient’s Diagnosis tab to see their results and add tests to the plan.</div>'}
+        ${autoHTML(w.auto, p)}
+        ${WK_GROUPS.map(([g, label]) => (w[g] || []).length ? `<div class="section-title">${label}</div><div class="card" style="padding:2px 12px">${w[g].map((it, i) => row(it, g + ':' + i)).join('')}</div>` : '').join('')}
+        <div class="section-title">Reading the results</div>
+        <div class="card"><ul class="tlist">${w.read.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${(w.pat || []).map(patHTML).join('')}${calcChips(w.calcs)}</div>
+        ${srcHTML(w.src)}
+        <div class="tiny muted mt">A teaching aid based on the guidelines listed — adapt to the patient and local protocols.</div>`,
+      foot: p ? `<button class="btn" id="wk-add" data-act="wkAdd" disabled>Tick tests to add</button>` : ''
+    });
+  }
+  ACT.openWorkup = el => openWorkup(el.dataset.id, sheetPid());
+  ACT.wkTick = el => {
+    const s = topSheet(), k = el.dataset.i, on = !s.ctx.ticks.has(k);
+    if (on) s.ctx.ticks.add(k); else s.ctx.ticks.delete(k);
+    $$(`.chk[data-i="${k}"]`, s.el).forEach(b => b.classList.toggle('on', on));
+    const b = $('#wk-add', s.el), n = s.ctx.ticks.size;
+    if (b) { b.disabled = !n; b.textContent = n ? `Add ${n} to plan` : 'Tick tests to add'; }
+  };
+  ACT.wkAdd = () => {
+    const s = topSheet(), p = getP(s.ctx.pid), w = WKMAP[s.ctx.wk];
+    if (!p || !w || !s.ctx.ticks.size) return;
+    const items = [...s.ctx.ticks].map(k => { const [g, i] = k.split(':'); return w[g][Number(i)]; });
+    const labs = items.filter(it => !it.req).map(it => it.t ? (PLAN_NAME[it.t] || TESTMAP[it.t].n) : it.n);
+    const reqs = items.filter(it => it.req).map(it => it.n);
+    let added = 0;
+    [[labs, 'Send: '], [reqs, 'Request: ']].forEach(([xs, pre]) => {
+      if (!xs.length) return;
+      const txt = pre + xs.join(', ');
+      if (p.plan.some(x => !x.done && x.text === txt)) return;
+      p.plan.push({ id: uid(), text: txt, done: false, created: today() }); added++;
+    });
+    touch(p); save(); refreshPatient();
+    s.ctx.ticks.clear();
+    $$('.chk.on', s.el).forEach(b => b.classList.remove('on'));
+    const b = $('#wk-add', s.el); if (b) { b.disabled = true; b.textContent = 'Tick tests to add'; }
+    toast(added ? `Added to the plan (${added === 2 ? 'tests and requests' : 'one item'})` : 'Already in the plan', 2400);
+  };
+  ACT.workup = () => {
+    const p = getP(view.id), list = workupsFor(p);
+    if (list.length === 1) openWorkup(list[0].w.id, p.id);
+    else ACT.tools(null, 'tests');
+  };
+  // ----- Library list (Tools → Tests, and the global Lab tests page) -----
+  let testQ = '';
+  function testsListHTML(p, q) {
+    q = fold(q.trim());
+    const hit = s => !q || fold(s).includes(q);
+    const wRow = (w, sub) => `<div class="popt" data-act="openWorkup" data-id="${w.id}"><div class="grow"><div class="a">🔬 ${esc(w.n)}</div>${sub ? `<div class="f">${esc(sub)}</div>` : ''}</div><span class="muted">›</span></div>`;
+    const tRow = t => `<div class="popt" data-act="openTest" data-id="${t.id}"><div class="grow"><div class="a">${esc(t.n)}</div><div class="f">${esc(TEST_CAT_NAME[t.cat])}${t.acc ? ' · accuracy data' : ''}${p && t.labs.some(k => latestLab(p, k)) ? ' · has results' : ''}</div></div><span class="muted">›</span></div>`;
+    const mine = p ? workupsFor(p).filter(x => hit(x.w.n + ' ' + x.dx)) : [];
+    const ws = WORKUPS.filter(w => hit(w.n)).sort((a, b) => alpha(a.n, b.n));
+    const ts = TESTS.filter(t => hit(`${t.n} ${t.labs.join(' ')} ${TEST_CAT_NAME[t.cat]}`)).sort((a, b) => alpha(a.n.replace(/^β/, 'b'), b.n.replace(/^β/, 'b')));
+    return (p ? `<div class="pgroup">For this patient</div>${mine.length ? mine.map(x => wRow(x.w, 'from ' + x.dx)).join('') : `<div class="empty small">${q ? 'No match.' : 'No workup matches the diagnoses yet — choose one below.'}</div>`}` : '') +
+      `<div class="pgroup">Workups by diagnosis</div>${ws.map(w => wRow(w)).join('') || '<div class="empty small">No match.</div>'}
+      <div class="pgroup">Tests A–Z</div>${ts.map(tRow).join('') || '<div class="empty small">No match.</div>'}`;
+  }
+  INP.testq = el => { testQ = el.value; const box = $('#tests-box'); if (box) box.innerHTML = testsListHTML(view.name === 'tests' ? null : getP(sheetPid() || ''), testQ); };
+  const testSearch = () => `<div class="searchbox">${I.search}<input class="inp" placeholder="Search tests or diagnoses" autocomplete="off" data-inp="testq" value="${esc(testQ)}"></div>`;
+  function renderTestsLib() {
+    $('#app').innerHTML = topbar('Lab tests & workups', `${WORKUPS.length} workups · ${TESTS.length} tests`, backBtn, '') +
+      `<div class="content">${testSearch()}<div class="hint mt">Open a patient’s Diagnosis tab and tap <b>Workup</b> to see their results and add tests to the plan.</div><div id="tests-box" class="mt card" style="padding:4px 4px">${testsListHTML(null, testQ)}</div></div>`;
+  }
+  ACT.goTests = () => go('tests');
 
   // ===================== Round sheet: the whole active list on one page =====================
   const roundOpts = { hosp: true, labs: true, vitals: true, consults: true, tasks: true, meds: false };
